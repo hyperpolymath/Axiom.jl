@@ -289,7 +289,7 @@ jobs:
           EOF
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v2
         with:
           tag_name: ${{ steps.version.outputs.version }}
           name: Axiom.jl ${{ steps.version.outputs.version }}
