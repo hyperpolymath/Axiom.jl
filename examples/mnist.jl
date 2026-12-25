@@ -21,7 +21,7 @@ using Axiom
     output = logits |> Softmax
 
     # Guarantees
-    @ensure sum(output) ≈ 1.0  # Valid probability distribution
+    @ensure valid_probabilities(output)  # Each row sums to 1
     @ensure all(output .>= 0)   # Non-negative
 end
 

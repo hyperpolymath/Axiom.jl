@@ -39,3 +39,8 @@ end
 function Base.adjoint(t::Tensor{T, 2, S}) where {T, S}
     return Tensor(collect(t.data'))
 end
+
+# 7. Element access for predicates such as `all(output .>= 0)` in `@ensure`.
+# Broadcasting over a tensor gives a plain `Array`, as `sum(t; dims)` does.
+Base.broadcastable(t::AbstractTensor) = t.data
+Base.iterate(t::AbstractTensor, state...) = iterate(t.data, state...)

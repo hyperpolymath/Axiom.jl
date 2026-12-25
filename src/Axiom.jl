@@ -206,7 +206,7 @@ export serve_grpc, generate_grpc_proto, grpc_predict, grpc_health, grpc_support_
 
 # Verification
 export ValidProbabilities, FiniteOutput, NoNaN, NoInf, check
-export EnsureViolation
+export EnsureViolation, valid_probabilities
 export ProofCertificate, serialize_proof, deserialize_proof
 export export_proof_certificate, import_proof_certificate, verify_proof_certificate
 export VerificationResult, generate_certificate, save_certificate, load_certificate, verify_certificate

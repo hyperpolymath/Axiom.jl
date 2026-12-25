@@ -728,6 +728,9 @@ using JSON
         @test (a * b).data == Float32[1 2; 3 4] * Float32[5 6; 7 8]
         @test sum(a) == 10.0f0
         @test sum(a, dims=2) == Float32[3; 7;;]
+        @test all(a .> 0) && !any(a .> 4)
+        @test all(isfinite, a) && maximum(a) == 4
+        @test (a .+ 1) == Float32[2 3; 4 5]
         @test adjoint(a).data == permutedims(Float32[1 2; 3 4])
 
         # Results are Tensors, not raw arrays
@@ -791,6 +794,65 @@ using JSON
             output = something |> Dense(10, 2)
         end
         @test Axiom._verify_axiom_shapes(:NoInput, mkdef(noinput)) === nothing
+    end
+
+    @testset "@axiom models run" begin
+        # A struct cannot be defined in local scope, so define in a module.
+        sandbox = Module(:AxiomModelSandbox)
+        Core.eval(sandbox, :(using Axiom))
+        define(ex) = Core.eval(sandbox, ex)
+        run_model(m, x) = Base.invokelatest(m, x)
+
+        define(quote
+            @axiom Net begin
+                input :: Tensor{Float32, (:batch, 8)}
+                output :: Tensor{Float32, (:batch, 3)}
+                hidden = input |> Dense(8, 6, relu)
+                hidden = hidden |> Dense(6, 6) |> relu
+                output = hidden |> Dense(6, 3) |> Softmax
+                @ensure valid_probabilities(output)
+            end
+        end)
+        net = Base.invokelatest(() -> define(:(Net())))
+        x = Tensor(randn(Float32, 4, 8))
+        y = run_model(net, x)
+        @test size(y) == (4, 3)
+        # Layers are built once: the same model gives the same answer.
+        @test run_model(net, x).data == y.data
+        # Each layer is a field, in order, and repeated names do not clash.
+        @test fieldnames(typeof(net)) == (:hidden, :hidden_2, :hidden_3, :output, :output_2)
+        @test net.hidden isa Dense && net.output_2 isa Softmax
+
+        # Named layers, skip connections and nested pipelines.
+        define(quote
+            @axiom Residual begin
+                block = Dense(5, 5)
+                skip = input |> block
+                output = (input + skip) |> Dense(5, 5) |> sum
+            end
+        end)
+        res = Base.invokelatest(() -> define(:(Residual())))
+        @test fieldnames(typeof(res)) == (:block, :output, :output_2)
+        z = Tensor(randn(Float32, 2, 5))
+        @test run_model(res, z) == run_model(res, z)
+        @test run_model(res, z) ≈ sum(res.output(Tensor(z.data + res.block(z).data)).data)
+
+        # A failed @ensure is reported.
+        define(quote
+            @axiom Unnormalised begin
+                output = input |> relu
+                @ensure valid_probabilities(output)
+            end
+        end)
+        bad = Base.invokelatest(() -> define(:(Unnormalised())))
+        @test_throws Axiom.AxiomViolation run_model(bad, Tensor(ones(Float32, 2, 3)))
+    end
+
+    @testset "valid_probabilities" begin
+        @test valid_probabilities(Float32[0.25 0.75; 1 0])
+        @test !valid_probabilities(Float32[0.5 0.6])
+        @test !valid_probabilities(Float32[-0.5 1.5])
+        @test !valid_probabilities(Float32[NaN 1])
     end
 
     @testset "SMT Runner" begin

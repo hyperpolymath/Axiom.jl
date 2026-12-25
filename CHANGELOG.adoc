@@ -11,8 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 === Fixed
 - `@prove forall(x) ...` and `@prove exists(x) ...` declare `x`. The variables were dropped, so with `SMTLib` loaded the solver rejected the property and answered an empty problem: `@prove exists(x) x * x < 0` came back `:proven` and `@prove forall(x) x * x >= 0` came back `:disproven`.
 - `AxiomSMTExt` returns `:unknown` when the solver reports an error before its verdict. This covers the `∀x.` / `∃x.` spelling, which Julia parses as a field access and which the solver therefore rejects.
+- Models defined with `@axiom` can be called. The generated method referred to an undefined `input`, and it built new layers with new random weights on every call. Layers are now fields, built once.
+- Tensors can be iterated and broadcast, so predicates such as `@ensure all(output .>= 0)` work.
 - `sum(::Tensor; dims)` works, as the README example uses it.
 - README examples for certificates, ONNX export, installation and `@prove` run as written.
+
+=== Added
+- `valid_probabilities(x)`, which the documentation already used in `@ensure`.
 
 === Changed
 - `[compat]` accepts `SMTLib` 0.2 and `JET` 0.11 to 0.13. JET 0.10 does not install on Julia 1.13, so the test suite could not start there.

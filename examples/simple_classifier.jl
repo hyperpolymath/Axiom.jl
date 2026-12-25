@@ -25,7 +25,7 @@ println("\n1. Defining model with @axiom DSL...")
     output = logits |> Softmax
 
     # Formal guarantees
-    @ensure sum(output) ≈ 1.0  # Valid probabilities
+    @ensure valid_probabilities(output)  # Each row sums to 1
 end
 
 println("   ✓ Model defined with compile-time guarantees")
@@ -59,6 +59,8 @@ x = randn(Float32, 8, 20)  # Batch of 8 samples, 20 features
 println("   Input shape: $(size(x))")
 
 # Forward pass
+y1 = model1(Tensor(x))  # @axiom model, checks its @ensure
+println("   @axiom model output shape: $(size(y1))")
 y = model2(x)
 println("   Output shape: $(size(y.data))")
 
