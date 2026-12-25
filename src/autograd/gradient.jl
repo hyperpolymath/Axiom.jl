@@ -83,11 +83,13 @@ end
 """
     zero_grad!(params)
 
-Reset gradients for a collection of parameters to nothing.
+Set the `grad` field to `nothing` on every parameter in `params` that has one.
+Plain arrays store no gradient (Zygote returns gradients instead), so they are
+left alone.
 """
 function zero_grad!(params)
     for p in params
-        if applicable(setfield!, p, :grad, nothing)
+        if ismutable(p) && hasfield(typeof(p), :grad)
             setfield!(p, :grad, nothing)
         end
     end

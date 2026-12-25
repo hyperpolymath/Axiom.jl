@@ -29,11 +29,18 @@ function Base.:*(a::Tensor{T, 2, S1}, b::Tensor{T, 2, S2}) where {T, S1, S2}
 end
 
 # 5. Reductions
-function Base.sum(t::Tensor)
-    return sum(t.data)
+# `dims` is passed to the underlying array, so a reduction along `dims` returns
+# a plain `Array`, as it does for `Array` input.
+function Base.sum(t::Tensor; dims=:)
+    return sum(t.data; dims=dims)
 end
 
 # 6. Transpose
 function Base.adjoint(t::Tensor{T, 2, S}) where {T, S}
     return Tensor(collect(t.data'))
 end
+
+# 7. Element access for predicates such as `all(output .>= 0)` in `@ensure`.
+# Broadcasting over a tensor gives a plain `Array`, as `sum(t; dims)` does.
+Base.broadcastable(t::AbstractTensor) = t.data
+Base.iterate(t::AbstractTensor, state...) = iterate(t.data, state...)

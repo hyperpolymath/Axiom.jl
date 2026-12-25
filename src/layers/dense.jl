@@ -484,7 +484,7 @@ function forward(bl::Bilinear, x1::AbstractArray, x2::AbstractArray)
         out = out .+ bl.bias'
     end
 
-    bl.activation(out)
+    _apply_activation(bl.activation, out)
 end
 
 """

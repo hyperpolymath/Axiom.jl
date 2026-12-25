@@ -208,7 +208,8 @@ end
 
 # --- LayerNorm: Zig (1.9x faster) ---
 function backend_layernorm(sb::SmartBackend, x::Array{Float32}, gamma::Vector{Float32}, beta::Vector{Float32}, eps::Float32)
-    backend_layernorm(_smart_zig_or_julia(sb), x, gamma, beta, eps)
+    # The Julia backend needs the normalized shape, which is the shape of gamma.
+    backend_layernorm(sb, x, gamma, beta, size(gamma), eps)
 end
 
 # JuliaBackend signature passthrough (with normalized_shape)
@@ -993,7 +994,7 @@ function forward(d::Dense, x::AbstractTensor)
         y = y .+ d.bias'
     end
 
-    Tensor(d.activation(y))
+    Tensor(_apply_activation(d.activation, y))
 end
 
 """
@@ -2527,7 +2528,7 @@ function _gpu_apply_activation(activation, y, backend::AbstractBackend)
         dim = ndims(y) > 1 ? ndims(y) : 1
         return backend_gpu_softmax(backend, y, dim)
     end
-    activation(y)
+    _apply_activation(activation, y)
 end
 
 function _gpu_forward_layer(layer::Dense, x::AbstractTensor, backend::AbstractBackend)
@@ -2636,7 +2637,7 @@ function _coprocessor_apply_activation(activation, y, backend::CoprocessorBacken
         dim = ndims(y) > 1 ? ndims(y) : 1
         return backend_softmax(backend, y, dim)
     end
-    activation(y)
+    _apply_activation(activation, y)
 end
 
 function _coprocessor_forward_layer(layer::Dense, x::AbstractTensor, backend::CoprocessorBackend)

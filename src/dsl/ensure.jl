@@ -64,6 +64,16 @@ end
 
 # Common ML-specific ensure patterns
 """
+    valid_probabilities(x; atol=1e-5) -> Bool
+
+Whether every row of `x` (along its last dimension) is a probability
+distribution: entries in `[0, 1]` that sum to 1. For use in `@ensure`.
+"""
+function valid_probabilities(x; atol=1e-5)
+    all(v -> 0 <= v <= 1, x) && all(isapprox.(sum(x, dims=ndims(x)), 1; atol=atol))
+end
+
+"""
     ensure_valid_probabilities(x)
 
 Ensure tensor represents valid probability distribution.

@@ -19,19 +19,6 @@ function.
 """
 function step! end
 
-"""
-    zero_grad!(params)
-
-Reset all gradients to zero.
-"""
-function zero_grad!(params::NamedTuple)
-    for (name, param) in pairs(params)
-        if param isa Gradient
-            param.grad = nothing
-        end
-    end
-end
-
 # ============================================================================
 # SGD
 # ============================================================================

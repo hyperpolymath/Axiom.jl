@@ -41,24 +41,13 @@ function train!(
         "lr" => Float64[]
     )
 
-    params = parameters(model)
-
     for epoch in 1:epochs
         epoch_loss = 0.0
         n_batches = 0
 
         for (x, y) in data
-            # Compute loss and gradients
-            loss, grads = Zygote.withgradient(params) do
-                pred = model(Tensor(x))
-                loss_fn(pred, Tensor(y))
-            end
-
-            epoch_loss += loss
+            epoch_loss += _train_step!(model, x, y, loss_fn, optimizer)
             n_batches += 1
-
-            # Update parameters
-            step!(optimizer, params, grads[1])
         end
 
         avg_loss = epoch_loss / n_batches
@@ -90,17 +79,82 @@ function train!(
 end
 
 """
+    trainable_arrays(model, grad=nothing) -> (params, grads)
+
+Two `NamedTuple`s with the same keys: every trainable array in `model`, found by
+walking its layers and their `parameters`, and the matching entries of `grad`, the
+gradient Zygote returns for `model`. Entries without a gradient are `nothing`. An
+array shared by several layers appears once, with its gradients added.
+"""
+function trainable_arrays(model, grad=nothing)
+    params = Any[]
+    grads = Any[]
+    seen = IdDict{Any, Int}()
+    _collect_arrays!(params, grads, seen, model, grad)
+    names = Tuple(Symbol("p", i) for i in eachindex(params))
+    return NamedTuple{names}(Tuple(params)), NamedTuple{names}(Tuple(grads))
+end
+
+_child(grad::Base.RefValue, key) = _child(grad[], key)
+_child(::Nothing, key) = nothing
+_child(grad::NamedTuple, key) = get(grad, key, nothing)
+_child(grad::Union{Tuple, AbstractVector}, key::Int) = grad[key]
+
+_add_gradients(::Nothing, b) = b
+_add_gradients(a, ::Nothing) = a
+_add_gradients(::Nothing, ::Nothing) = nothing
+_add_gradients(a, b) = a .+ b
+
+function _collect_arrays!(params, grads, seen, layer::Union{AbstractLayer, AxiomModel}, grad)
+    own = layer isa AbstractLayer ? parameters(layer) : NamedTuple()
+    for name in fieldnames(typeof(layer))
+        value = getfield(layer, name)
+        if value isa AbstractArray{<:AbstractFloat} && haskey(own, name)
+            index = get(seen, value, 0)
+            if index == 0
+                push!(params, value)
+                push!(grads, _child(grad, name))
+                seen[value] = length(params)
+            else
+                grads[index] = _add_gradients(grads[index], _child(grad, name))
+            end
+        else
+            _collect_arrays!(params, grads, seen, value, _child(grad, name))
+        end
+    end
+end
+
+function _collect_arrays!(params, grads, seen, layers::Union{Tuple, AbstractVector{<:AbstractLayer}}, grad)
+    for (i, layer) in enumerate(layers)
+        _collect_arrays!(params, grads, seen, layer, _child(grad, i))
+    end
+end
+
+_collect_arrays!(params, grads, seen, ::Any, grad) = nothing
+
+function _loss_and_gradients(model, x, y, loss_fn)
+    input, target = Tensor(x), Tensor(y)
+    loss, grad = Zygote.withgradient(m -> loss_fn(m(input), target), model)
+    params, grads = trainable_arrays(model, grad[1])
+    return loss, params, grads
+end
+
+# One optimizer step on the batch `(x, y)`; returns the loss before the step.
+function _train_step!(model, x, y, loss_fn, optimizer)
+    loss, params, grads = _loss_and_gradients(model, x, y, loss_fn)
+    step!(optimizer, params, grads)
+    return loss
+end
+
+"""
     compute_gradients(model, x, y, loss_fn)
 
-Compute gradients of loss with respect to model parameters.
+Gradients of the loss with respect to the trainable arrays of `model`, with the
+same keys as `trainable_arrays(model)`.
 """
 function compute_gradients(model, x, y, loss_fn)
-    params = parameters(model)
-    grads = Zygote.gradient(params) do
-        pred = model(Tensor(x))
-        loss_fn(pred, Tensor(y))
-    end
-    return grads[1]
+    _, _, grads = _loss_and_gradients(model, x, y, loss_fn)
+    return grads
 end
 
 """
@@ -133,14 +187,8 @@ function fit!(
         n_train = 0
 
         for (x, y) in train_data
-            loss, grads = Zygote.withgradient(parameters(model)) do
-                pred = model(Tensor(x))
-                loss_fn(pred, Tensor(y))
-            end
-            train_loss += loss
+            train_loss += _train_step!(model, x, y, loss_fn, optimizer)
             n_train += 1
-
-            step!(optimizer, parameters(model), grads[1])
         end
 
         train_loss /= n_train
@@ -169,7 +217,7 @@ function fit!(
         if val_loss < best_val_loss
             best_val_loss = val_loss
             patience_counter = 0
-            best_params = deepcopy(parameters(model))
+            best_params = deepcopy(first(trainable_arrays(model)))
         else
             patience_counter += 1
             if patience_counter >= patience
@@ -177,7 +225,7 @@ function fit!(
                 # Restore best parameters
                 if best_params !== nothing
                     # Copy best params back to model
-                    for (name, param) in pairs(parameters(model))
+                    for (name, param) in pairs(first(trainable_arrays(model)))
                         param .= best_params[name]
                     end
                 end

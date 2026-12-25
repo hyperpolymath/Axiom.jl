@@ -29,14 +29,14 @@ end
 # Example
 ```julia
 @axiom Classifier begin
-    input :: Tensor{Float32, (28, 28, 1)}
-    output :: Tensor{Float32, (10,)}
+    input :: Tensor{Float32, (:batch, 28, 28, 1)}
+    output :: Tensor{Float32, (:batch, 10)}
 
-    features = input |> Flatten |> Dense(128, relu) |> Dense(64, relu)
-    logits = features |> Dense(10)
+    features = input |> Flatten |> Dense(784, 128, relu) |> Dense(128, 64, relu)
+    logits = features |> Dense(64, 10)
     output = logits |> Softmax
 
-    @ensure sum(output) ≈ 1.0
+    @ensure valid_probabilities(output)
     @ensure all(output .>= 0)
 end
 ```
@@ -296,9 +296,13 @@ end
 """
     generate_axiom_code(name::Symbol, def::AxiomDefinition) -> Expr
 
-Generate the Julia code for a model struct and its methods based on the
-parsed `AxiomDefinition`. This includes the struct definition, layer
-initialization, the forward pass function, and any `@ensure` checks.
+Generate the Julia code for a model struct and its methods from the parsed
+`AxiomDefinition`: the struct, a constructor that builds every layer once, the
+forward pass, and the `@ensure` checks.
+
+The whole result is escaped, so `input`, the assigned names and the names used
+in `@ensure` are the same variables throughout the forward pass. Names the macro
+adds for itself are gensyms, and Axiom's own bindings are interpolated by value.
 """
 function generate_axiom_code(name::Symbol, def::AxiomDefinition)
     # Compile-time shape verification: runs NOW, during macro expansion, so a
@@ -306,80 +310,99 @@ function generate_axiom_code(name::Symbol, def::AxiomDefinition)
     # is ever constructed or run). Sound-but-incomplete — see _verify_axiom_shapes.
     _verify_axiom_shapes(name, def)
 
-    layer_fields, layer_inits = _generate_layer_fields_and_inits(def)
-    persistent_layer_names = [field.args[1] for field in layer_fields]
-    forward_body = _generate_forward_body(def)
+    model = gensym("model")
+    layers, forward_body = _split_layers_and_forward(def, model)
+    layer_fields = [:($field::Any) for (field, _) in layers]
+    layer_inits = [:($_as_layer($init)) for (_, init) in layers]
     ensure_checks = _generate_ensure_checks(def)
 
-    # Generate the struct and methods
-    quote
-        struct $(esc(name)) <: AxiomModel
+    esc(quote
+        struct $name <: $AxiomModel
             $(layer_fields...)
 
-            function $(esc(name))()
-                $(layer_inits...)
-                new($([:($n) for n in persistent_layer_names]...))
-            end
+            $name() = new($(layer_inits...))
         end
 
-        function (m::$(esc(name)))(input)
+        function ($model::$name)(input)
             $(forward_body...)
             $(ensure_checks...)
             return output
         end
 
         # Store metadata for verification
-        Axiom._axiom_metadata[$(QuoteNode(name))] = $(QuoteNode(def))
-    end
+        $_axiom_metadata[$(QuoteNode(name))] = $(QuoteNode(def))
+    end)
 end
 
-function _generate_layer_fields_and_inits(def::AxiomDefinition)
-    layer_fields = []
-    layer_inits = []
+# `x |> Softmax` names a layer type and means `x |> Softmax()`. Anything else is
+# already callable (a layer, an activation function) and is kept as it is.
+_as_layer(layer) = layer
+_as_layer(layer::Type) = layer()
 
-    for (layer_name, layer_expr) in def.layers
-        # Skip 'output' as it's a computed value
-        layer_name == :output && continue
+"""
+    _split_layers_and_forward(def::AxiomDefinition, model::Symbol)
 
-        # Persist only constructor-safe expressions that do not depend on `input`.
-        if !is_pipeline_expr(layer_expr) && !_expr_mentions_symbol(layer_expr, :input)
-            push!(layer_fields, :($layer_name::Any))
-            push!(layer_inits, :($layer_name = $(esc(layer_expr))))
+Return `(layers, forward_body)`. `layers` lists `field => constructor expression`
+for every expression that does not depend on the input, so that the constructor
+builds it once and the weights persist between calls. `forward_body` is the list of
+assignments with those expressions replaced by field accesses on `model`.
+"""
+function _split_layers_and_forward(def::AxiomDefinition, model::Symbol)
+    layers = Pair{Symbol, Any}[]
+    # Names that only have a value during a forward pass.
+    locals = Set{Symbol}([:input; [layer_name for (layer_name, _) in def.layers]])
+
+    function persist!(field_base::Symbol, layer)
+        field = field_base
+        suffix = 1
+        while any(entry -> first(entry) === field, layers)
+            suffix += 1
+            field = Symbol(field_base, "_", suffix)
         end
+        push!(layers, field => layer)
+        return Expr(:., model, QuoteNode(field))
     end
-    return layer_fields, layer_inits
-end
 
-function _expr_mentions_symbol(expr, sym::Symbol)
-    if expr isa Symbol
-        return expr == sym
-    elseif expr isa Expr
-        return any(arg -> _expr_mentions_symbol(arg, sym), expr.args)
-    else
-        return false
+    # Replace `a |> layer` by a call, wherever it occurs in the expression.
+    function rewrite(expr, field_base::Symbol)
+        expr isa Expr || return expr
+        if is_pipeline_expr(expr)
+            value = rewrite(expr.args[2], field_base)
+            layer = expr.args[3]
+            stage = _mentions_any(layer, locals) ? rewrite(layer, field_base) :
+                    persist!(field_base, layer)
+            return Expr(:call, stage, value)
+        elseif expr.head in _OPAQUE_HEADS
+            return expr
+        end
+        return Expr(expr.head, map(arg -> rewrite(arg, field_base), expr.args)...)
     end
-end
 
-function _generate_forward_body(def::AxiomDefinition)
-    forward_body = []
+    forward_body = Any[]
     for (layer_name, layer_expr) in def.layers
-        push!(forward_body, :($layer_name = $(transform_pipeline(layer_expr))))
+        value = _mentions_any(layer_expr, locals) ? rewrite(layer_expr, layer_name) :
+                persist!(layer_name, layer_expr)
+        push!(forward_body, :($layer_name = $value))
     end
-    return forward_body
+    return layers, forward_body
 end
+
+# Expressions with their own scope or unevaluated code: a layer inside one may
+# depend on a variable bound there, so it is left where the user wrote it.
+const _OPAQUE_HEADS = (:->, :function, :do, :let, :for, :while, :generator,
+                       :comprehension, :typed_comprehension, :quote, :macrocall)
+
+_mentions_any(expr, names) = expr isa Symbol ? expr in names :
+    expr isa Expr && any(arg -> _mentions_any(arg, names), expr.args)
 
 function _generate_ensure_checks(def::AxiomDefinition)
-    ensure_checks = []
-    for ensure_expr in def.ensures
-        check_name = gensym("ensure")
-        push!(ensure_checks, quote
-            $check_name = $(esc(ensure_expr))
-            if !$check_name
-                throw(AxiomViolation($(string(ensure_expr)), "Ensure condition failed"))
+    return map(def.ensures) do ensure_expr
+        quote
+            if !($ensure_expr)
+                throw($AxiomViolation($(string(ensure_expr)), "Ensure condition failed"))
             end
-        end)
+        end
     end
-    return ensure_checks
 end
 
 """
@@ -387,32 +410,8 @@ end
 
 Check if a given expression is a pipeline expression using the `|>` operator.
 """
-function is_pipeline_expr(expr::Union{Expr, Symbol})
+function is_pipeline_expr(expr)
     expr isa Expr && expr.head == :call && expr.args[1] == :|>
-end
-
-"""
-    transform_pipeline(expr::Expr) -> Expr
-
-Recursively transform a pipeline expression `a |> b |> c` into nested
-function calls `c(b(a))`.
-"""
-function transform_pipeline(expr::Union{Expr, Symbol})
-    if !is_pipeline_expr(expr)
-        return esc(expr)
-    end
-
-    input, layer = expr.args[2], expr.args[3]
-
-    # Recursively transform nested pipelines
-    if is_pipeline_expr(input)
-        input = transform_pipeline(input)
-    else
-        input = esc(input)
-    end
-
-    # Apply the layer
-    :($layer($input))
 end
 
 """

@@ -10,6 +10,10 @@ using JSON
 
 @testset "Axiom.jl" begin
 
+    @testset "Version" begin
+        @test Axiom.VERSION == pkgversion(Axiom)
+    end
+
     @testset "Tensor Types" begin
         # Test tensor creation
         t = axiom_zeros(Float32, 10, 5)
@@ -252,6 +256,60 @@ using JSON
 
         accel = detect_accelerator()
         @test accel === nothing || accel isa AbstractBackend
+    end
+
+    @testset "SmartBackend layer norm without Zig" begin
+        x, gamma, beta = randn(Float32, 3, 4), ones(Float32, 4), zeros(Float32, 4)
+        smart = SmartBackend()
+        @test Axiom.backend_layernorm(smart, x, gamma, beta, 1f-5) ==
+              Axiom.backend_layernorm(JuliaBackend(), x, gamma, beta, (4,), 1f-5)
+    end
+
+    @testset "Training" begin
+        x = Float32[1 0; 0 1; 1 1; -1 2; 2 -1; 0 0]
+        y = x * Float32[2; -1;;] .+ 0.5f0
+        for opt in (SGD(lr=0.05f0), SGD(lr=0.02f0, momentum=0.9f0), Adam(lr=0.05f0),
+                    AdamW(lr=0.05f0), RMSprop(lr=0.02f0))
+            model = Sequential(Dense(2, 1))
+            history = train!(model, [(x, y)], opt; epochs=200, verbose=false)
+            @test history["loss"][end] < 0.05 * history["loss"][1]
+        end
+
+        # Gradients agree with finite differences, in every trainable array.
+        model = Sequential(Dense(2, 3, tanh), Dense(3, 1))
+        params, _ = Axiom.trainable_arrays(model)
+        @test length(params) == 4
+        grads = Axiom.compute_gradients(model, x, y, mse_loss)
+        loss() = mse_loss(model(Tensor(x)), Tensor(y))
+        for key in keys(params), i in eachindex(params[key])
+            array = params[key]
+            old, h = array[i], 1f-2
+            array[i] = old + h; up = loss()
+            array[i] = old - h; down = loss()
+            array[i] = old
+            @test isapprox((up - down) / 2h, grads[key][i]; atol=0.02, rtol=0.02)
+        end
+
+        # Scalar functions with a matrix method are applied to each element.
+        layer = Dense(2, 2, tanh)
+        linear = Dense(2, 2)
+        linear.weight .= layer.weight
+        linear.bias .= layer.bias
+        @test layer(Tensor(x)).data ≈ tanh.(linear(Tensor(x)).data)
+
+        # Arrays hold no gradient, so there is nothing to reset.
+        @test zero_grad!(Axiom.parameters(layer)) === nothing
+
+        # A layer used twice is updated once, with both gradients added.
+        shared = Dense(2, 2)
+        tied = Sequential(shared, shared)
+        params, _ = Axiom.trainable_arrays(tied)
+        @test length(params) == 2 && params[1] === shared.weight
+
+        # fit! improves the validation loss.
+        model = Sequential(Dense(2, 1))
+        history = Axiom.fit!(model, [(x, y)], [(x, y)], Adam(lr=0.05f0); epochs=50, verbose=false)
+        @test history["val_loss"][end] < history["val_loss"][1]
     end
 
     @testset "Loss Functions" begin
@@ -707,6 +765,28 @@ using JSON
         @test_throws EnsureViolation @ensure sum(x) ≈ 2.0 "Wrong sum"
     end
 
+    @testset "@prove quantifier variables" begin
+        # `forall(x)` must declare x: with no declaration the solver rejects the
+        # property and answers an empty problem.
+        parsed(ex) = macroexpand(@__MODULE__, ex).args[end].args[2]
+        p = parsed(:(@prove forall(x) x * x >= 0))
+        @test p.quantifier == :forall && p.variables == [:x]
+        p = parsed(:(@prove exists(x, y::Real) x > y))
+        @test p.quantifier == :exists && Set(p.variables) == Set([:x, :(y::Real)])
+
+        # A name containing "true" is not a truth value.
+        @test (@prove forall(true_rate) true_rate > 1).status in (:unknown, :disproven)
+        @test (@prove begin true end).status == :proven
+
+        # The pattern matcher recognises the property itself, not a mention of it.
+        @test (@prove forall(x) relu(x) >= 0).status == :proven
+        @test (@prove forall(x) all(relu(x) .>= 0)).status == :proven
+        @test (@prove forall(x) sum(softmax(x)) ≈ 1.0).status == :proven
+        @test (@prove forall(x) relu(x) - 5 >= 0).status == :unknown
+        @test (@prove forall(x) sum(softmax(x)) ≈ 7).status == :unknown
+        @test (@prove begin false end).status == :disproven
+    end
+
     @testset "Tensor Arithmetic" begin
         a = Axiom.Tensor(Float32[1 2; 3 4])
         b = Axiom.Tensor(Float32[5 6; 7 8])
@@ -717,6 +797,10 @@ using JSON
         @test (2.0f0 * a).data == Float32[2 4; 6 8]
         @test (a * b).data == Float32[1 2; 3 4] * Float32[5 6; 7 8]
         @test sum(a) == 10.0f0
+        @test sum(a, dims=2) == Float32[3; 7;;]
+        @test all(a .> 0) && !any(a .> 4)
+        @test all(isfinite, a) && maximum(a) == 4
+        @test (a .+ 1) == Float32[2 3; 4 5]
         @test adjoint(a).data == permutedims(Float32[1 2; 3 4])
 
         # Results are Tensors, not raw arrays
@@ -782,13 +866,72 @@ using JSON
         @test Axiom._verify_axiom_shapes(:NoInput, mkdef(noinput)) === nothing
     end
 
+    @testset "@axiom models run" begin
+        # A struct cannot be defined in local scope, so define in a module.
+        sandbox = Module(:AxiomModelSandbox)
+        Core.eval(sandbox, :(using Axiom))
+        define(ex) = Core.eval(sandbox, ex)
+        run_model(m, x) = Base.invokelatest(m, x)
+
+        define(quote
+            @axiom Net begin
+                input :: Tensor{Float32, (:batch, 8)}
+                output :: Tensor{Float32, (:batch, 3)}
+                hidden = input |> Dense(8, 6, relu)
+                hidden = hidden |> Dense(6, 6) |> relu
+                output = hidden |> Dense(6, 3) |> Softmax
+                @ensure valid_probabilities(output)
+            end
+        end)
+        net = Base.invokelatest(() -> define(:(Net())))
+        x = Tensor(randn(Float32, 4, 8))
+        y = run_model(net, x)
+        @test size(y) == (4, 3)
+        # Layers are built once: the same model gives the same answer.
+        @test run_model(net, x).data == y.data
+        # Each layer is a field, in order, and repeated names do not clash.
+        @test fieldnames(typeof(net)) == (:hidden, :hidden_2, :hidden_3, :output, :output_2)
+        @test net.hidden isa Dense && net.output_2 isa Softmax
+
+        # Named layers, skip connections and nested pipelines.
+        define(quote
+            @axiom Residual begin
+                block = Dense(5, 5)
+                skip = input |> block
+                output = (input + skip) |> Dense(5, 5) |> sum
+            end
+        end)
+        res = Base.invokelatest(() -> define(:(Residual())))
+        @test fieldnames(typeof(res)) == (:block, :output, :output_2)
+        z = Tensor(randn(Float32, 2, 5))
+        @test run_model(res, z) == run_model(res, z)
+        @test run_model(res, z) ≈ sum(res.output(Tensor(z.data + res.block(z).data)).data)
+
+        # A failed @ensure is reported.
+        define(quote
+            @axiom Unnormalised begin
+                output = input |> relu
+                @ensure valid_probabilities(output)
+            end
+        end)
+        bad = Base.invokelatest(() -> define(:(Unnormalised())))
+        @test_throws Axiom.AxiomViolation run_model(bad, Tensor(ones(Float32, 2, 3)))
+    end
+
+    @testset "valid_probabilities" begin
+        @test valid_probabilities(Float32[0.25 0.75; 1 0])
+        @test !valid_probabilities(Float32[0.5 0.6])
+        @test !valid_probabilities(Float32[-0.5 1.5])
+        @test !valid_probabilities(Float32[NaN 1])
+    end
+
     @testset "SMT Runner" begin
         solver = Axiom.get_smt_solver()
         if solver === nothing
             @info "Skipping SMT runner test; no solver available"
             @test true
         else
-            prop = Axiom.ParsedProperty(:exists, [:x], :(x > 0))
+            prop = Axiom.ParsedProperty(:exists, [:x], :(x > 0), Expr[])
             result = Axiom.smt_proof(prop)
             @test result.status in (:proven, :unknown)
         end
@@ -801,7 +944,7 @@ using JSON
                 @info "Skipping SMT cache test; no solver available"
                 @test true
             else
-                prop = Axiom.ParsedProperty(:forall, [:x], :(x > 0))
+                prop = Axiom.ParsedProperty(:forall, [:x], :(x > 0), Expr[])
                 result1 = Axiom.smt_proof(prop)
                 result2 = Axiom.smt_proof(prop)
                 @test result1.status == result2.status

@@ -206,7 +206,7 @@ export serve_grpc, generate_grpc_proto, grpc_predict, grpc_health, grpc_support_
 
 # Verification
 export ValidProbabilities, FiniteOutput, NoNaN, NoInf, check
-export EnsureViolation
+export EnsureViolation, valid_probabilities
 export ProofCertificate, serialize_proof, deserialize_proof
 export export_proof_certificate, import_proof_certificate, verify_proof_certificate
 export VerificationResult, generate_certificate, save_certificate, load_certificate, verify_certificate
@@ -244,7 +244,7 @@ export proof_assistant_obligation_report, reconcile_proof_bundle
 export import_lean_certificate, import_coq_certificate, import_isabelle_certificate
 
 # Version info
-const VERSION = v"1.0.0"
+const VERSION = v"1.1.0"
 
 function __init__()
     # Check for Zig backend availability
