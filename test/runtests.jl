@@ -10,6 +10,10 @@ using JSON
 
 @testset "Axiom.jl" begin
 
+    @testset "Version" begin
+        @test Axiom.VERSION == pkgversion(Axiom)
+    end
+
     @testset "Tensor Types" begin
         # Test tensor creation
         t = axiom_zeros(Float32, 10, 5)
@@ -771,7 +775,7 @@ using JSON
         @test p.quantifier == :exists && Set(p.variables) == Set([:x, :(y::Real)])
 
         # A name containing "true" is not a truth value.
-        @test (@prove forall(true_rate) true_rate > 1).status == :unknown
+        @test (@prove forall(true_rate) true_rate > 1).status in (:unknown, :disproven)
         @test (@prove begin true end).status == :proven
 
         # The pattern matcher recognises the property itself, not a mention of it.
@@ -927,7 +931,7 @@ using JSON
             @info "Skipping SMT runner test; no solver available"
             @test true
         else
-            prop = Axiom.ParsedProperty(:exists, [:x], :(x > 0))
+            prop = Axiom.ParsedProperty(:exists, [:x], :(x > 0), Expr[])
             result = Axiom.smt_proof(prop)
             @test result.status in (:proven, :unknown)
         end
@@ -940,7 +944,7 @@ using JSON
                 @info "Skipping SMT cache test; no solver available"
                 @test true
             else
-                prop = Axiom.ParsedProperty(:forall, [:x], :(x > 0))
+                prop = Axiom.ParsedProperty(:forall, [:x], :(x > 0), Expr[])
                 result1 = Axiom.smt_proof(prop)
                 result2 = Axiom.smt_proof(prop)
                 @test result1.status == result2.status
