@@ -86,7 +86,19 @@ Hyperbolic tangent (re-exported from Base).
 # Properties (provable)
 - ∀x. -1 <= tanh(x) <= 1
 """
-# tanh is already in Base
+# Base defines `tanh` of a matrix as the matrix function, so a layer must not
+# call it on its output array; see `_apply_activation`.
+Base.tanh(x::AbstractTensor) = Tensor(tanh.(x.data))
+
+"""
+    _apply_activation(f, y)
+
+Apply a layer's activation to its output. Axiom's activations work on arrays.
+Scalar functions from Base that also have a matrix-function method, such as
+`tanh` and `exp`, are applied to each element.
+"""
+_apply_activation(f, y) = f(y)
+_apply_activation(f::Union{typeof.((tanh, exp, sin, cos, tan, sinh, cosh, atan, asinh, log, sqrt, cbrt))...}, y) = f.(y)
 
 """
     softmax(x; dims=ndims(x))

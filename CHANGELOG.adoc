@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `@prove forall(x) ...` and `@prove exists(x) ...` declare `x`. The variables were dropped, so with `SMTLib` loaded the solver rejected the property and answered an empty problem: `@prove exists(x) x * x < 0` came back `:proven` and `@prove forall(x) x * x >= 0` came back `:disproven`.
 - `AxiomSMTExt` returns `:unknown` when the solver reports an error before its verdict. This covers the `∀x.` / `∃x.` spelling, which Julia parses as a field access and which the solver therefore rejects.
 - Models defined with `@axiom` can be called. The generated method referred to an undefined `input`, and it built new layers with new random weights on every call. Layers are now fields, built once.
+- `@prove` called any property `:proven` if its text contained `true`, and any that mentioned `relu` and `>= 0` or a sum of `softmax`, whatever it claimed (`relu(x) - 5 >= 0`, `sum(softmax(x)) ≈ 7`). Those rules now match only the literal value or the exact property.
+- `Dense(m, n, tanh)` applied the matrix `tanh` to its output. It failed for most shapes and gave wrong values for square ones. `tanh`, `exp` and similar functions from Base are now applied to each element.
+- `zero_grad!` no longer fails with an undefined name.
+- The error for a missing GPU fallback names the operation instead of failing itself.
+- `train!`, `fit!` and `compute_gradients` work. They called Zygote with a closure that takes no arguments and failed for every model. Models with convolution or normalisation layers still cannot be trained: those layers assign into arrays, which Zygote does not differentiate.
 - Tensors can be iterated and broadcast, so predicates such as `@ensure all(output .>= 0)` work.
 - `sum(::Tensor; dims)` works, as the README example uses it.
 - README examples for certificates, ONNX export, installation and `@prove` run as written.

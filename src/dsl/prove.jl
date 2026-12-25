@@ -7,10 +7,9 @@
 The `@prove` macro attempts to prove or disprove a property of a Julia
 expression by dispatching, in order, to up to three strategies:
 
-1. `symbolic_prove`: an **experimental heuristic**, not symbolic execution.
-   It stringifies the property's AST and does a literal substring match for
-   `"true"`/`"false"` tokens. It does not interpret, simplify, or evaluate
-   the expression in any principled way.
+1. `symbolic_prove`: decides only a property that is the literal `true` or
+   `false`. Not symbolic execution: it does not interpret, simplify, or
+   evaluate the expression.
 2. **SMT solving** (real, sound within solver limits): only runs when
    `SMTLib.jl` is loaded (`using SMTLib`) and the `AxiomSMTExt` extension is
    active. This is the only strategy in `@prove` that performs genuine
@@ -26,8 +25,7 @@ If none of these strategies can decide the property, `@prove` returns
 heuristics don't recognize and SMT is unavailable or inconclusive for.
 
 **Strategies 1 and 3 are NOT symbolic execution and NOT formal verification.**
-They are literal substring matches on `string(expr)`. A `:proven` result from
-either heuristic path means "this expression's printed form matched a known
+Strategy 3 matches substrings of `string(expr)`. A `:proven` result from it means "this expression's printed form matched a known
 textual pattern", not "this property was formally proved". For an actual
 formal-methods result, load `SMTLib.jl` (strategy 2) or export the property
 to Lean/Coq/Isabelle via `proof_export.jl` and complete the proof
@@ -221,7 +219,13 @@ function Base.show(io::IO, result::ProofResult)
     end
 end
 
-function smt_proof end
+"""
+    smt_proof(property)
+
+Prove `property` with an SMT solver. `AxiomSMTExt` adds the working method when
+`SMTLib` is loaded; without it there is no verdict.
+"""
+smt_proof(::Any) = ProofResult(:unknown, nothing, 0.0, "SMTLib is not loaded.", String[])
 
 """
     get_smt_solver()
@@ -242,8 +246,8 @@ end
 Dispatches to the appropriate proving strategy based on the property.
 """
 function prove_property(property::ParsedProperty)::ProofResult
-    # Strategy 1: Experimental heuristic -- literal substring match on the
-    # stringified AST. NOT symbolic execution (see symbolic_prove docstring).
+    # Strategy 1: a body that is the literal `true` or `false`. NOT symbolic
+    # execution (see symbolic_prove docstring).
     result = symbolic_prove(property)
     result.status != :unknown && return result
 
@@ -272,43 +276,44 @@ end
 """
     symbolic_prove(property::ParsedProperty)
 
-**Experimental heuristic. Not symbolic execution, not a theorem prover.**
+**Not symbolic execution, not a theorem prover.**
 
-Converts `property.body` to its printed string form via `string(...)` and
-does a literal substring check for the tokens `"true"` / `"false"`. It
-performs no AST interpretation, term rewriting, or simplification -- the
-name "symbolic" refers only to inspecting the unevaluated expression's
-printed text, not to symbolic execution in the program-analysis sense.
-
-Returns `:unknown` (via `ProofResult`) whenever the substring check is
-inconclusive, which is the common case; real proving for anything beyond
-this trivial pattern belongs to the SMT extension (`AxiomSMTExt`, strategy 2
-in `prove_property`) or the Lean/Coq/Isabelle export path in
-`proof_export.jl`.
+Decides a property whose body is the literal `true` or `false`, and returns
+`:unknown` for everything else. Real proving belongs to the SMT extension
+(`AxiomSMTExt`, strategy 2 in `prove_property`) or the Lean/Coq/Isabelle export
+path in `proof_export.jl`.
 """
 function symbolic_prove(property::ParsedProperty)::ProofResult
-    # Experimental heuristic pass, NOT symbolic execution:
-    # literal substring match on `string(property.body)` for the tokens
-    # "true"/"false". No AST interpretation, term rewriting, or
-    # simplification is performed.
-    body_str = string(property.body)
+    # Decides only a body that is the literal `true` or `false`. No AST
+    # interpretation, term rewriting, or simplification is performed.
+    truth = _literal_truth(property.body)
     if property.quantifier == :forall
-        if contains(body_str, "true") && !contains(body_str, "false")
-            return ProofResult(:proven, nothing, 0.5, "Property trivially true (heuristic substring match; not symbolic execution).", String[])
-        elseif contains(body_str, "false") && !contains(body_str, "true")
-            return ProofResult(:disproven, Dict(), 0.5, "Property trivially false (heuristic substring match; not symbolic execution).", String[])
+        if truth === true
+            return ProofResult(:proven, nothing, 0.5, "Property trivially true (literal truth value).", String[])
+        elseif truth === false
+            return ProofResult(:disproven, Dict(), 0.5, "Property trivially false (literal truth value).", String[])
         end
     elseif property.quantifier == :exists
-        if contains(body_str, "true") && !contains(body_str, "false")
-            return ProofResult(:proven, Dict(), 0.5, "Property trivially true (heuristic substring match; not symbolic execution).", String[])
-        elseif contains(body_str, "false") && !contains(body_str, "true")
-            return ProofResult(:disproven, nothing, 0.5, "Property trivially false (heuristic substring match; not symbolic execution).", String[])
+        if truth === true
+            return ProofResult(:proven, Dict(), 0.5, "Property trivially true (literal truth value).", String[])
+        elseif truth === false
+            return ProofResult(:disproven, nothing, 0.5, "Property trivially false (literal truth value).", String[])
         end
     end
 
     return ProofResult(:unknown, nothing, 0.0,
-                       "Heuristic substring match could not determine a truth value (this is not symbolic execution).",
+                       "The property is not a literal truth value.",
                        String[])
+end
+
+# The value of an expression that is just `true` or `false`, possibly inside a
+# `begin ... end` block; `nothing` for any other expression.
+_literal_truth(truth::Bool) = truth
+_literal_truth(::Any) = nothing
+function _literal_truth(expr::Expr)
+    expr.head === :block || return nothing
+    body = filter(arg -> !(arg isa LineNumberNode), expr.args)
+    return length(body) == 1 ? _literal_truth(only(body)) : nothing
 end
 
 """
@@ -472,7 +477,7 @@ function is_smt_compatible(property::ParsedProperty)::Bool
     _check_ast(body)
     unsupported && return false
 
-    body_str = string(body)
+    body_str = string(body)::String
     !contains(body_str, "BigFloat") &&
     !contains(body_str, "irrational") &&
     !contains(body_str, "complex") &&
@@ -481,29 +486,29 @@ end
 
 # Additional pattern matchers
 function is_tanh_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     contains(s, "tanh") && (contains(s, "[-1, 1]") || contains(s, "bounded"))
 end
 
 function is_probability_valid_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     contains(s, "probability") || (contains(s, "softmax") && contains(s, "valid"))
 end
 
 function is_finite_output_check(expr)
-    s = string(expr)
+    s = string(expr)::String
     contains(s, "isfinite") || contains(s, "finite") || contains(s, "!isnan") || contains(s, "!isinf")
 end
 
 function all_ops_preserve_finite(expr)
     # Check if expression contains operations that preserve finiteness
-    s = string(expr)
+    s = string(expr)::String
     # Operations that can produce Inf/NaN: division by zero, exp of large values, log of non-positive
     !contains(s, "log") || contains(s, "log1p")  # log1p is safer
 end
 
 function is_monotonicity_check(expr)
-    s = string(expr)
+    s = string(expr)::String
     contains(s, "monotonic") || contains(s, "increasing") || contains(s, "decreasing")
 end
 
@@ -513,14 +518,18 @@ function verify_monotonicity(expr)
 end
 
 # Pattern matchers for common properties
+# Whether `expr` is a call to `f`, and whether it is the number `value`.
+_is_call(expr, f::Symbol) = expr isa Expr && expr.head === :call && expr.args[1] === f
+_is_number(expr, value) = expr isa Number && expr == value
+
 function is_softmax_sum_property(prop::Axiom.ParsedProperty)
+    # Match exactly: sum(softmax(...)) ≈ 1 (or == 1). Any other
+    # right-hand side or extra term makes it a different property.
     body = prop.body
-    # Match: sum(softmax(...)) ≈ 1.0
-    body isa Expr &&
-    body.head == :call &&
-    body.args[1] == :≈ &&
-    body.args[2] isa Expr &&
-    body.args[2].args[1] == :sum
+    (_is_call(body, :≈) || _is_call(body, :(==))) && length(body.args) == 3 || return false
+    total, value = body.args[2], body.args[3]
+    return _is_call(total, :sum) && length(total.args) >= 2 &&
+           _is_call(total.args[2], :softmax) && _is_number(value, 1)
 end
 
 function is_relu_nonnegative_property(prop::Axiom.ParsedProperty)
@@ -535,64 +544,65 @@ function is_sigmoid_bounded_property(prop::Axiom.ParsedProperty)
     body isa Expr && contains_sigmoid_bounds(body)
 end
 
+# Match exactly `relu(...) >= 0` or `relu(...) .>= 0`, optionally inside `all`.
 contains_relu_geq_zero(::Any) = false
 function contains_relu_geq_zero(e::Expr)
-    # Simple pattern match - would be more sophisticated in production
-    s = string(e)
-    contains(s, "relu") && contains(s, ">= 0")
+    _is_call(e, :all) && length(e.args) == 2 && return contains_relu_geq_zero(e.args[2])
+    return (_is_call(e, :>=) || _is_call(e, Symbol(".>="))) && length(e.args) == 3 &&
+           _is_call(e.args[2], :relu) && _is_number(e.args[3], 0)
 end
 
 contains_sigmoid_bounds(::Any) = false
 function contains_sigmoid_bounds(e::Expr)
-    s = string(e)
+    s = string(e)::String
     contains(s, "sigmoid") && (contains(s, "[0, 1]") || contains(s, "bounded"))
 end
 
 # Additional pattern matchers for expanded coverage
 
 function is_layernorm_normalized_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "layernorm") || contains(s, "layer_norm")) &&
     (contains(s, "mean") || contains(s, "variance") || contains(s, "normalized"))
 end
 
 function is_batchnorm_normalized_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "batchnorm") || contains(s, "batch_norm")) &&
     (contains(s, "normalized") || contains(s, "mean") || contains(s, "variance"))
 end
 
 function is_dropout_bounded_property(prop::Axiom.ParsedProperty)
     body = prop.body
-    s = string(body)
+    s = string(body)::String
     contains(s, "dropout") && (contains(s, "bounded") || contains(s, "["))
 end
 
 function is_maxpool_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "maxpool") || contains(s, "max_pool")) && contains(s, "bounded")
 end
 
 function is_avgpool_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "avgpool") || contains(s, "avg_pool") || contains(s, "mean_pool")) &&
     contains(s, "bounded")
 end
 
 function is_concat_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "concat") || contains(s, "cat") || contains(s, "vcat") || contains(s, "hcat")) &&
     contains(s, "bounded")
 end
 
 function is_conv_finite_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "conv") && !contains(s, "convex")) &&
     (contains(s, "finite") || contains(s, "!isnan") || contains(s, "!isinf"))
 end
 
 function is_linear_finite_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "linear") || contains(s, "dense") || contains(s, "fc")) &&
     (contains(s, "finite") || contains(s, "!isnan") || contains(s, "!isinf"))
 end
@@ -600,36 +610,36 @@ end
 # Additional activation function matchers
 
 function is_gelu_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "gelu") || contains(s, "GELU")) &&
     (contains(s, "bounded") || contains(s, "[") || contains(s, "finite"))
 end
 
 function is_swish_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "swish") || contains(s, "Swish") || contains(s, "silu")) &&
     (contains(s, "bounded") || contains(s, "[") || contains(s, "finite"))
 end
 
 function is_mish_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     contains(s, "mish") || contains(s, "Mish") &&
     (contains(s, "bounded") || contains(s, "finite"))
 end
 
 function is_elu_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "elu") && !contains(s, "relu") && !contains(s, "selu")) &&
     (contains(s, "bounded") || contains(s, ">=") || contains(s, "lower"))
 end
 
 function is_selu_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     contains(s, "selu") && (contains(s, "bounded") || contains(s, ">="))
 end
 
 function is_leaky_relu_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "leaky") || contains(s, "LeakyReLU")) &&
     contains(s, "relu") && (contains(s, "bounded") || contains(s, "preserv"))
 end
@@ -637,13 +647,13 @@ end
 # Normalization matchers
 
 function is_groupnorm_normalized_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "groupnorm") || contains(s, "group_norm")) &&
     (contains(s, "mean") || contains(s, "variance") || contains(s, "normalized"))
 end
 
 function is_instancenorm_normalized_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "instancenorm") || contains(s, "instance_norm")) &&
     (contains(s, "normalized") || contains(s, "mean") || contains(s, "variance"))
 end
@@ -651,14 +661,14 @@ end
 # Attention mechanism matchers
 
 function is_attention_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "attention") && !contains(s, "multihead")) &&
     (contains(s, "weight") || contains(s, "score")) &&
     (contains(s, "bounded") || contains(s, "[0") || contains(s, "probability"))
 end
 
 function is_multihead_attention_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "multihead") || contains(s, "multi_head") || contains(s, "multi-head")) &&
     contains(s, "attention") &&
     (contains(s, "bounded") || contains(s, "finite") || contains(s, "valid"))
@@ -667,13 +677,13 @@ end
 # Residual/skip connection matchers
 
 function is_residual_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "residual") || contains(s, "+ x") || contains(s, "f(x) + x")) &&
     (contains(s, "bounded") || contains(s, "finite") || contains(s, "preserv"))
 end
 
 function is_skipconnection_finite_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "skip") || contains(s, "shortcut")) &&
     (contains(s, "connection") || contains(s, "concat")) &&
     (contains(s, "finite") || contains(s, "!isnan"))
@@ -682,13 +692,13 @@ end
 # Embedding matchers
 
 function is_embedding_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     contains(s, "embedding") && !contains(s, "positional") &&
     (contains(s, "bounded") || contains(s, "["))
 end
 
 function is_positional_encoding_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "positional") && (contains(s, "encoding") || contains(s, "embedding"))) &&
     (contains(s, "bounded") || contains(s, "[-1, 1]") || contains(s, "sin") || contains(s, "cos"))
 end
@@ -696,13 +706,13 @@ end
 # Additional pooling matchers
 
 function is_adaptiveavgpool_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "adaptive") && (contains(s, "avgpool") || contains(s, "avg_pool") || contains(s, "mean_pool"))) &&
     contains(s, "bounded")
 end
 
 function is_adaptivemaxpool_bounded_property(prop::Axiom.ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "adaptive") && (contains(s, "maxpool") || contains(s, "max_pool"))) &&
     contains(s, "bounded")
 end
@@ -710,12 +720,12 @@ end
 # Output activation matchers
 
 function is_log_softmax_property(prop::ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "log") && contains(s, "softmax")) || contains(s, "logsoftmax") || contains(s, "LogSoftmax")
 end
 
 function is_gumbel_softmax_property(prop::ParsedProperty)
-    s = string(prop.body)
+    s = string(prop.body)::String
     (contains(s, "gumbel") && contains(s, "softmax")) || contains(s, "GumbelSoftmax")
 end
 

@@ -254,6 +254,53 @@ using JSON
         @test accel === nothing || accel isa AbstractBackend
     end
 
+    @testset "Training" begin
+        x = Float32[1 0; 0 1; 1 1; -1 2; 2 -1; 0 0]
+        y = x * Float32[2; -1;;] .+ 0.5f0
+        for opt in (SGD(lr=0.05f0), SGD(lr=0.02f0, momentum=0.9f0), Adam(lr=0.05f0),
+                    AdamW(lr=0.05f0), RMSprop(lr=0.02f0))
+            model = Sequential(Dense(2, 1))
+            history = train!(model, [(x, y)], opt; epochs=200, verbose=false)
+            @test history["loss"][end] < 0.05 * history["loss"][1]
+        end
+
+        # Gradients agree with finite differences, in every trainable array.
+        model = Sequential(Dense(2, 3, tanh), Dense(3, 1))
+        params, _ = Axiom.trainable_arrays(model)
+        @test length(params) == 4
+        grads = Axiom.compute_gradients(model, x, y, mse_loss)
+        loss() = mse_loss(model(Tensor(x)), Tensor(y))
+        for key in keys(params), i in eachindex(params[key])
+            array = params[key]
+            old, h = array[i], 1f-2
+            array[i] = old + h; up = loss()
+            array[i] = old - h; down = loss()
+            array[i] = old
+            @test isapprox((up - down) / 2h, grads[key][i]; atol=0.02, rtol=0.02)
+        end
+
+        # Scalar functions with a matrix method are applied to each element.
+        layer = Dense(2, 2, tanh)
+        linear = Dense(2, 2)
+        linear.weight .= layer.weight
+        linear.bias .= layer.bias
+        @test layer(Tensor(x)).data ≈ tanh.(linear(Tensor(x)).data)
+
+        # Arrays hold no gradient, so there is nothing to reset.
+        @test zero_grad!(Axiom.parameters(layer)) === nothing
+
+        # A layer used twice is updated once, with both gradients added.
+        shared = Dense(2, 2)
+        tied = Sequential(shared, shared)
+        params, _ = Axiom.trainable_arrays(tied)
+        @test length(params) == 2 && params[1] === shared.weight
+
+        # fit! improves the validation loss.
+        model = Sequential(Dense(2, 1))
+        history = Axiom.fit!(model, [(x, y)], [(x, y)], Adam(lr=0.05f0); epochs=50, verbose=false)
+        @test history["val_loss"][end] < history["val_loss"][1]
+    end
+
     @testset "Loss Functions" begin
         pred = randn(Float32, 32, 10)
         target = randn(Float32, 32, 10)
@@ -715,6 +762,18 @@ using JSON
         @test p.quantifier == :forall && p.variables == [:x]
         p = parsed(:(@prove exists(x, y::Real) x > y))
         @test p.quantifier == :exists && Set(p.variables) == Set([:x, :(y::Real)])
+
+        # A name containing "true" is not a truth value.
+        @test (@prove forall(true_rate) true_rate > 1).status == :unknown
+        @test (@prove begin true end).status == :proven
+
+        # The pattern matcher recognises the property itself, not a mention of it.
+        @test (@prove forall(x) relu(x) >= 0).status == :proven
+        @test (@prove forall(x) all(relu(x) .>= 0)).status == :proven
+        @test (@prove forall(x) sum(softmax(x)) ≈ 1.0).status == :proven
+        @test (@prove forall(x) relu(x) - 5 >= 0).status == :unknown
+        @test (@prove forall(x) sum(softmax(x)) ≈ 7).status == :unknown
+        @test (@prove begin false end).status == :disproven
     end
 
     @testset "Tensor Arithmetic" begin

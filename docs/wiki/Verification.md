@@ -9,9 +9,9 @@
 
 Axiom.jl's verification system lets you check properties about your models
 at several levels of rigor. `@ensure` is a runtime assertion. `@prove`
-*attempts* to establish a property via, in order: an experimental heuristic
-substring match, an optional real SMT solver (only when `SMTLib.jl` is
-loaded), and a second experimental heuristic pattern match -- falling back
+*attempts* to establish a property via, in order: a check for the literal
+`true` or `false`, an optional real SMT solver (only when `SMTLib.jl` is
+loaded), and an experimental heuristic pattern match -- falling back
 to `:unknown` when none of these can decide the property. Only the SMT path
 (and the Lean/Coq/Isabelle export/import workflow) produces an actual
 formal-methods result; the two heuristic paths are convenience shortcuts for
@@ -147,10 +147,9 @@ end
 `prove_property` tries three strategies in order and stops at the first
 that returns a decided (non-`:unknown`) result:
 
-1. **`symbolic_prove` (experimental heuristic, NOT symbolic execution)**:
-   stringifies the property body and does a literal substring check for the
-   tokens `"true"`/`"false"`. It does not trace, interpret, or simplify the
-   computation.
+1. **`symbolic_prove` (NOT symbolic execution)**: decides only a property
+   that is the literal `true` or `false`. It does not trace, interpret, or
+   simplify the computation.
 2. **SMT solving (real, sound within solver limits)**: only runs if
    `SMTLib.jl` is loaded (`using SMTLib`) and the property passes a
    syntactic compatibility check. This is the only strategy that performs

@@ -993,7 +993,7 @@ function forward(d::Dense, x::AbstractTensor)
         y = y .+ d.bias'
     end
 
-    Tensor(d.activation(y))
+    Tensor(_apply_activation(d.activation, y))
 end
 
 """
@@ -2527,7 +2527,7 @@ function _gpu_apply_activation(activation, y, backend::AbstractBackend)
         dim = ndims(y) > 1 ? ndims(y) : 1
         return backend_gpu_softmax(backend, y, dim)
     end
-    activation(y)
+    _apply_activation(activation, y)
 end
 
 function _gpu_forward_layer(layer::Dense, x::AbstractTensor, backend::AbstractBackend)
@@ -2636,7 +2636,7 @@ function _coprocessor_apply_activation(activation, y, backend::CoprocessorBacken
         dim = ndims(y) > 1 ? ndims(y) : 1
         return backend_softmax(backend, y, dim)
     end
-    activation(y)
+    _apply_activation(activation, y)
 end
 
 function _coprocessor_forward_layer(layer::Dense, x::AbstractTensor, backend::CoprocessorBackend)

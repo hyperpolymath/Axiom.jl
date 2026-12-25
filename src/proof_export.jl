@@ -234,7 +234,7 @@ end
 function _assistant_has_substantive_statement(content::String, assistant::Symbol)
     for m in eachmatch(_assistant_statement_regex(assistant), content)
         name = m.captures[1]
-        statement = m.captures[2]
+        statement = something(m.captures[2], "")
         name == "axiom_certificate_witness" && continue
         _vacuous_statement(statement) && continue
         return true
@@ -261,7 +261,7 @@ function _assistant_metadata_markers(content::String)
     (
         certificate_hash = cert_hash_match === nothing ? nothing : cert_hash_match.captures[1],
         obligation_id = obligation_match === nothing ? nothing : obligation_match.captures[1],
-        proof_status = status_match === nothing ? nothing : lowercase(status_match.captures[1]),
+        proof_status = status_match === nothing ? nothing : lowercase(something(status_match.captures[1], "")),
         proof_method = method_match === nothing ? nothing : method_match.captures[1],
     )
 end

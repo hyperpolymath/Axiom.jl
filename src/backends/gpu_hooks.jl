@@ -307,7 +307,7 @@ for op in [:backend_gpu_matmul, :backend_gpu_conv2d, :backend_gpu_relu,
         if isdefined(@__MODULE__, cpu_op)
             return getfield(@__MODULE__, cpu_op)(julia_backend, args...)
         else
-            error("No fallback implementation for $op")
+            error(string("No fallback implementation for ", $(string(op))))
         end
     end
 end
