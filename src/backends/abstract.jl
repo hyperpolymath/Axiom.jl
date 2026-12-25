@@ -208,7 +208,8 @@ end
 
 # --- LayerNorm: Zig (1.9x faster) ---
 function backend_layernorm(sb::SmartBackend, x::Array{Float32}, gamma::Vector{Float32}, beta::Vector{Float32}, eps::Float32)
-    backend_layernorm(_smart_zig_or_julia(sb), x, gamma, beta, eps)
+    # The Julia backend needs the normalized shape, which is the shape of gamma.
+    backend_layernorm(sb, x, gamma, beta, size(gamma), eps)
 end
 
 # JuliaBackend signature passthrough (with normalized_shape)

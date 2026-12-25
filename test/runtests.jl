@@ -254,6 +254,13 @@ using JSON
         @test accel === nothing || accel isa AbstractBackend
     end
 
+    @testset "SmartBackend layer norm without Zig" begin
+        x, gamma, beta = randn(Float32, 3, 4), ones(Float32, 4), zeros(Float32, 4)
+        smart = SmartBackend()
+        @test Axiom.backend_layernorm(smart, x, gamma, beta, 1f-5) ==
+              Axiom.backend_layernorm(JuliaBackend(), x, gamma, beta, (4,), 1f-5)
+    end
+
     @testset "Training" begin
         x = Float32[1 0; 0 1; 1 1; -1 2; 2 -1; 0 0]
         y = x * Float32[2; -1;;] .+ 0.5f0
