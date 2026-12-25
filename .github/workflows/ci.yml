@@ -570,6 +570,7 @@ jobs:
         run: |
           julia --project=. -e 'using Pkg; Pkg.develop(path="packages/SMTLib.jl"); Pkg.instantiate(); Pkg.build(); Pkg.precompile()'
           julia --project=. -e 'using Axiom, SMTLib; ext = Base.get_extension(Axiom, :AxiomSMTExt); ext === nothing && error("AxiomSMTExt did not load after wiring"); println("AxiomSMTExt loaded: ", ext); println("Axiom.get_smt_solver() => ", Axiom.get_smt_solver())'
+          julia --project=. test/verification/smt_extension_tests.jl
 
   docs-sanity:
     name: Documentation sanity

@@ -77,17 +77,18 @@ macro prove(args...)
     elseif length(args) == 2
         quantifier_expr = args[1]
         property_expr = args[2]
+        variables_raw = []
         if quantifier_expr isa Symbol
             quantifier = quantifier_expr
         elseif quantifier_expr isa Expr && quantifier_expr.head == :call && quantifier_expr.args[1] == :forall
             quantifier = :forall
-            # Extracted later if not here
+            variables_raw = quantifier_expr.args[2:end]
         elseif quantifier_expr isa Expr && quantifier_expr.head == :call && quantifier_expr.args[1] == :exists
             quantifier = :exists
+            variables_raw = quantifier_expr.args[2:end]
         else
             error("Invalid quantifier: $(quantifier_expr). Must be `forall` or `exists`.")
         end
-        variables_raw = []
     elseif length(args) == 1
         quantifier = :forall # Default quantifier
         property_expr = args[1]

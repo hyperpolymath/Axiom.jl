@@ -37,7 +37,7 @@ Aqua = "0.8"
 CUDA = "5, 6"
 Dates = "1"
 HTTP = "1.10.19"
-JET = "0.9, 0.10"
+JET = "0.9, 0.10, 0.11, 0.12, 0.13"
 JSON = "0.21, 1"
 KernelAbstractions = "0.9"
 Libdl = "1"
@@ -47,11 +47,9 @@ PyCall = "1"
 Random = "1"
 SHA = "0.7, 1"
 Serialization = "1"
-# SMTLib is the estate-internal package (packages/SMTLib.jl, uuid
-# 01a11d29-d89a-...) resolvable only inside this monorepo via the workspace/dev
-# path -- it is not (yet) registered in General. The bound below tracks its
-# own Project.toml version (currently 0.1.0) rather than a registry range.
-SMTLib = "0.1"
+# SMTLib is not registered in General yet and must be registered before Axiom.
+# 0.1 is the copy in packages/SMTLib.jl; 0.2 is hyperpolymath/SMTLib.jl.
+SMTLib = "0.1, 0.2"
 Statistics = "1"
 Test = "1"
 Zygote = "0.6, 0.7"

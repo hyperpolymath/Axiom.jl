@@ -122,7 +122,25 @@ function smt_cache_put(key::UInt64, result::SMTLib.SMTResult)
     end
 end
 
+# True when the solver reported an error before its verdict. It then rejected
+# part of the script (for example a property over an undeclared variable) and
+# answered a different problem, so the verdict says nothing about the property.
+function solver_rejected_input(raw_output::AbstractString)
+    for line in eachline(IOBuffer(raw_output))
+        line = strip(line)
+        startswith(line, "(error") && return true
+        line in ("sat", "unsat", "unknown") && return false
+    end
+    false
+end
+
 function finalize_smt_result(property::Axiom.ParsedProperty, result::SMTLib.SMTResult)
+    if solver_rejected_input(result.raw_output)
+        return Axiom.ProofResult(:unknown, nothing, 0.0,
+            "SMT solver rejected the generated script, so no verdict is available",
+            ["Name the variables: `@prove forall(x) ...` or `@prove exists(x) ...`",
+             "Use only operations the SMT logic supports"])
+    end
     if result.status == :sat
         if property.quantifier == :exists
             return Axiom.ProofResult(:proven, result.model, 1.0,

@@ -707,6 +707,16 @@ using JSON
         @test_throws EnsureViolation @ensure sum(x) ≈ 2.0 "Wrong sum"
     end
 
+    @testset "@prove quantifier variables" begin
+        # `forall(x)` must declare x: with no declaration the solver rejects the
+        # property and answers an empty problem.
+        parsed(ex) = macroexpand(@__MODULE__, ex).args[end].args[2]
+        p = parsed(:(@prove forall(x) x * x >= 0))
+        @test p.quantifier == :forall && p.variables == [:x]
+        p = parsed(:(@prove exists(x, y::Real) x > y))
+        @test p.quantifier == :exists && Set(p.variables) == Set([:x, :(y::Real)])
+    end
+
     @testset "Tensor Arithmetic" begin
         a = Axiom.Tensor(Float32[1 2; 3 4])
         b = Axiom.Tensor(Float32[5 6; 7 8])
@@ -717,6 +727,7 @@ using JSON
         @test (2.0f0 * a).data == Float32[2 4; 6 8]
         @test (a * b).data == Float32[1 2; 3 4] * Float32[5 6; 7 8]
         @test sum(a) == 10.0f0
+        @test sum(a, dims=2) == Float32[3; 7;;]
         @test adjoint(a).data == permutedims(Float32[1 2; 3 4])
 
         # Results are Tensors, not raw arrays
