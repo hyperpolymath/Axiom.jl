@@ -29,7 +29,7 @@ Axis 1 output is a scoped assembly of work based on:
 
 * `README.md`, `ROADMAP.adoc`, `REGISTRY-READINESS.md`, `TEST-NEEDS.md`, CI/security workflow definitions
 * marker scans (`TODO`, `FIXME`, `XXX`, `HACK`, `STUB`, `PARTIAL`)
-* Idris2 unsoundness scan against `src/Abi/*.idr`, `packages/SMTLib.jl/src/abi/*.idr`, `ffi/idris/*.idr` (`believe_me`, `assert_total`)
+* Idris2 unsoundness scan against `src/Abi/*.idr`, `packages/SMTLib.jl/src/abi/Abi/*.idr`, `ffi/idris/*.idr` (`believe_me`, `assert_total`)
 * docs-honesty check (intent vs. actual implementation) — Axiom.jl's `ROADMAP.adoc` has previously drifted from shipped reality (e.g. the hybrid signing capability landing before the roadmap was updated); re-check this on every pass
 
 === Axis 2: Maintenance

@@ -25,7 +25,7 @@ Before Axis 2/3 execution, assemble a scoped worklist from evidence:
 
 * Read and reconcile: `README.md`, `ROADMAP.adoc`, `REGISTRY-READINESS.md`, `TEST-NEEDS.md`, and current CI/security workflow definitions under `.github/workflows/`.
 * Scan for unfinished markers: `TODO`, `FIXME`, `XXX`, `HACK`, `STUB`, `PARTIAL`.
-* Scan Idris2 unsoundness markers in `src/Abi/*.idr`, `packages/SMTLib.jl/src/abi/*.idr`, and `ffi/idris/*.idr`: `believe_me`, `assert_total`.
+* Scan Idris2 unsoundness markers in `src/Abi/*.idr`, `packages/SMTLib.jl/src/abi/Abi/*.idr`, and `ffi/idris/*.idr`: `believe_me`, `assert_total`.
 * Identify declared intent vs. actual implementation (docs-honesty check) — e.g. does `ROADMAP.adoc` still list the hybrid Ed448+Dilithium5 signing as a TODO after `crypto/` shipped it?
 * Produce a scope-assembly artefact with prioritized entries under `must` / `intend` / `like`.
 
