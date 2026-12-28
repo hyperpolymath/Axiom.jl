@@ -23,7 +23,14 @@ using Zygote
 # Standard backprop through a RevBlock stores x1, x2, F(x2), G(y1) — 4 tensors.
 # With the custom adjoint we store only (y1, y2) and recompute x1, x2 via inverse.
 
-Zygote.@adjoint function _forward_data(layer::RevBlock, x::AbstractMatrix)
+# The `kwargs...` on both adjoints in this file: neither forward
+# function takes keyword arguments, but Zygote's generic adjoint
+# plumbing forwards a (possibly empty) keyword set through
+# `Core.kwcall`, and JET on Julia 1.13 reports the missing kwcall
+# method as a possible error. Accept the keywords here and reject
+# any that are actually passed, rather than silently ignoring them.
+Zygote.@adjoint function _forward_data(layer::RevBlock, x::AbstractMatrix; kwargs...)
+    isempty(kwargs) || throw(ArgumentError("_forward_data takes no keyword arguments"))
     # Forward pass: just compute normally
     y = _forward_data(layer, x)
 
@@ -73,7 +80,8 @@ end
 # activations. With the custom adjoint, we store only the final output and
 # reconstruct each intermediate via inverse during the backward pass.
 
-Zygote.@adjoint function forward_and_log_det(seq::InvertibleSequential, x::AbstractMatrix)
+Zygote.@adjoint function forward_and_log_det(seq::InvertibleSequential, x::AbstractMatrix; kwargs...)
+    isempty(kwargs) || throw(ArgumentError("forward_and_log_det takes no keyword arguments"))
     # Forward pass: store final output and total log-det
     y, total_ld = forward_and_log_det(seq, x)
 
