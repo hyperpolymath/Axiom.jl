@@ -13,4 +13,7 @@ permissions:
 
 jobs:
   governance:
-    uses: hyperpolymath/standards/.github/workflows/governance-reusable.yml@81dbf2dd854b1444fd6236fa2352474383b2c2b9
+    uses: metadatastician/standards/.github/workflows/governance-reusable.yml@fe1656a2e400e3da04e8308e9d8430f3b9b27609
+    permissions:
+      contents: read
+      actions: read

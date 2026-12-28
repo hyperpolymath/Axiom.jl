@@ -24,6 +24,9 @@ jobs:
   julia-compat:
     name: Julia ${{ matrix.julia-version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    env:
+      # Quality gates run once in julia-test.yml's stable job.
+      AXIOM_QUALITY_GATES: '0'
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +52,8 @@ jobs:
   julia-nightly:
     name: Julia nightly - ubuntu
     runs-on: ubuntu-latest
+    env:
+      AXIOM_QUALITY_GATES: '0'
     # Exemption (Axiom.jl#111): Julia nightly is informational-only.
     # `continue-on-error: true` is the correct configuration per the Julia
     # ecosystem convention and the estate Julia-matrix decision fork
@@ -597,7 +602,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Check for secrets
-        uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
+        uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
         with:
           path: ./
           base: ${{ github.event.repository.default_branch }}

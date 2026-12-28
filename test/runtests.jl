@@ -975,8 +975,20 @@ using JSON
     include("integrations/huggingface_tests.jl")
 
     # Quality gates (G07): static/dynamic analysis of Axiom's own code.
-    include("aqua.jl")
-    include("jet.jl")
+    # Aqua/JET are whole-package static gates: they do not depend on
+    # OS or crypto shim, so running them inside every matrix job
+    # (11 Pkg.test() runs per PR) only multiplies cost and lets an
+    # analyser/Julia-version incompatibility red every job at once.
+    # CI sets AXIOM_QUALITY_GATES=0 everywhere except the one stable
+    # required job (Julia 1, crypto-enabled, julia-test.yml), where
+    # they still fail closed. Default (unset, e.g. local Pkg.test)
+    # is to run them.
+    if get(ENV, "AXIOM_QUALITY_GATES", "1") == "0"
+        @test_skip false  # quality gates run in the stable required job
+    else
+        include("aqua.jl")
+        include("jet.jl")
+    end
 
 end
 
