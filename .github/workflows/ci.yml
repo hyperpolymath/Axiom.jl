@@ -24,6 +24,9 @@ jobs:
   julia-compat:
     name: Julia ${{ matrix.julia-version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    env:
+      # Quality gates run once in julia-test.yml's stable job.
+      AXIOM_QUALITY_GATES: '0'
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +52,8 @@ jobs:
   julia-nightly:
     name: Julia nightly - ubuntu
     runs-on: ubuntu-latest
+    env:
+      AXIOM_QUALITY_GATES: '0'
     # Exemption (Axiom.jl#111): Julia nightly is informational-only.
     # `continue-on-error: true` is the correct configuration per the Julia
     # ecosystem convention and the estate Julia-matrix decision fork

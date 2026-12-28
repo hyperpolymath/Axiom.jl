@@ -39,5 +39,21 @@ using JET
 using Axiom
 
 @testset "JET static analysis gate" begin
-    JET.test_package(Axiom; target_modules = (Axiom,), toplevel_logger = nothing)
+    try
+        JET.test_package(Axiom; target_modules = (Axiom,), toplevel_logger = nothing)
+    catch err
+        # JET ships empty stubs on Julia versions it does not support
+        # yet (seen on 1.15.0-DEV nightly): report_package throws
+        # "Full JET functionality is not available" before analysing
+        # anything. That is the analyser being unable to run, not a
+        # finding about Axiom, so record it as broken on those
+        # versions instead of erroring the whole suite. Any other
+        # exception is rethrown, and on supported Julia versions the
+        # gate above still fails on any Axiom-origin report.
+        if occursin("Full JET functionality is not available", sprint(showerror, err))
+            @test_broken false
+        else
+            rethrow()
+        end
+    end
 end
