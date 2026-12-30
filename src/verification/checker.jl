@@ -7,6 +7,14 @@
     VerificationResult
 
 Result of running verification on a model.
+
+`passed` is kept for compatibility: it is `true` only when at least one
+property was checked and every checked property passed. An empty property
+list never passes. `outcomes` records how each property was settled, one of
+`:proven` (static proof), `:disproven` (static disproof), `:empirical_pass`
+or `:empirical_fail` (checked on data), or `:unknown` (not settled, for
+example because no data was supplied). Use [`verification_status`](@ref) for
+the aggregate verdict; an empirical pass is not a proof.
 """
 struct VerificationResult
     passed::Bool
@@ -14,6 +22,57 @@ struct VerificationResult
     runtime_seconds::Float64
     counterexamples::Dict{Property, Any}
     warnings::Vector{String}
+    outcomes::Vector{Pair{Property, Symbol}}
+end
+
+# Compatibility constructor for callers using the original five fields.
+# Without outcome information, a recorded pass can only be claimed as
+# empirical, never as proven.
+function VerificationResult(
+    passed::Bool,
+    properties_checked::AbstractVector,
+    runtime_seconds::Real,
+    counterexamples::AbstractDict,
+    warnings::AbstractVector,
+)
+    # Convert, as the generated constructor did before `outcomes` existed:
+    # ordinary inferred containers such as `[NoNaN() => true]` or `Dict()`
+    # do not match the invariant field types.
+    props = Pair{Property, Bool}[
+        Pair{Property, Bool}(prop, ok) for (prop, ok) in properties_checked
+    ]
+    outcomes = Pair{Property, Symbol}[
+        prop => (ok ? :empirical_pass : :empirical_fail) for (prop, ok) in props
+    ]
+    VerificationResult(
+        passed,
+        props,
+        Float64(runtime_seconds),
+        Dict{Property, Any}(counterexamples),
+        String[String(w) for w in warnings],
+        outcomes,
+    )
+end
+
+"""
+    verification_status(result::VerificationResult) -> Symbol
+
+Aggregate three-valued verdict for a verification run:
+
+- `:proven` — every property was settled by static proof.
+- `:empirical_pass` — every property passed, but at least one only
+  empirically on supplied data. This is not a proof.
+- `:disproven` — at least one property was disproven or failed on data.
+- `:unknown` — no property was checked, or at least one property could not
+  be settled. `:unknown` never aggregates to a pass.
+"""
+function verification_status(result::VerificationResult)
+    outcomes = last.(result.outcomes)
+    isempty(outcomes) && return :unknown
+    any(o -> o === :disproven || o === :empirical_fail, outcomes) && return :disproven
+    any(o -> o === :unknown, outcomes) && return :unknown
+    all(o -> o === :proven, outcomes) && return :proven
+    :empirical_pass
 end
 
 # Structured verification telemetry counters for dashboard/incident workflows.
@@ -53,9 +112,11 @@ function verification_result_telemetry(
     property_results = Vector{Dict{String, Any}}()
     passed_properties = 0
     failed_properties = 0
-    for (prop, passed) in result.properties_checked
+    for (i, (prop, passed)) in enumerate(result.properties_checked)
         name = _property_name(prop)
-        push!(property_results, Dict("property" => name, "passed" => passed))
+        outcome = i <= length(result.outcomes) ? last(result.outcomes[i]) : :unknown
+        push!(property_results, Dict(
+            "property" => name, "passed" => passed, "outcome" => string(outcome)))
         if passed
             passed_properties += 1
         else
@@ -71,6 +132,7 @@ function verification_result_telemetry(
         "source" => source,
         "mode" => mode,
         "passed" => result.passed,
+        "status" => string(verification_status(result)),
         "runtime_seconds" => result.runtime_seconds,
         "properties_total" => length(result.properties_checked),
         "properties_passed" => passed_properties,
@@ -174,6 +236,7 @@ end
 function Base.show(io::IO, r::VerificationResult)
     status = r.passed ? "✓ PASSED" : "✗ FAILED"
     println(io, "Verification Result: $status")
+    println(io, "Verdict: $(verification_status(r))")
     println(io, "Properties checked: $(length(r.properties_checked))")
 
     for (prop, passed) in r.properties_checked
@@ -209,7 +272,9 @@ Run verification on a model.
 - `data`: Test data for empirical verification
 
 # Returns
-VerificationResult
+`VerificationResult`. Checking no properties is not a pass: the result has
+`passed == false`, a warning, and verdict `:unknown` (see
+[`verification_status`](@ref)).
 """
 function verify(
     model::Union{AbstractLayer, AxiomModel};
@@ -220,8 +285,14 @@ function verify(
 )
     start_time = time()
     results = Pair{Property, Bool}[]
+    outcomes = Pair{Property, Symbol}[]
     counterexamples = Dict{Property, Any}()
     warnings = String[]
+
+    if isempty(properties)
+        push!(warnings,
+            "No properties supplied: nothing was verified, so this is not a pass")
+    end
 
     for prop in properties
         # Try static analysis first
@@ -229,17 +300,21 @@ function verify(
 
         if static_result === :proven
             push!(results, prop => true)
+            push!(outcomes, prop => :proven)
         elseif static_result === :disproven
             push!(results, prop => false)
+            push!(outcomes, prop => :disproven)
             counterexamples[prop] = "Disproven by static analysis"
         else
             # Fall back to empirical checking
             if data === nothing
                 push!(warnings, "Cannot verify $(typeof(prop).name.name) without test data")
                 push!(results, prop => false)
+                push!(outcomes, prop => :unknown)
             else
                 passed = check(prop, model, data)
                 push!(results, prop => passed)
+                push!(outcomes, prop => (passed ? :empirical_pass : :empirical_fail))
                 if !passed
                     counterexamples[prop] = "Found during empirical testing"
                 end
@@ -248,9 +323,12 @@ function verify(
     end
 
     runtime = time() - start_time
-    passed = all(last.(results))
+    # `all` over an empty list is vacuously true; verifying nothing must
+    # never report a pass.
+    passed = !isempty(results) && all(last.(results))
 
-    result = VerificationResult(passed, results, runtime, counterexamples, warnings)
+    result = VerificationResult(
+        passed, results, runtime, counterexamples, warnings, outcomes)
     _record_verification_telemetry!(result; mode = telemetry_mode, source = telemetry_source)
     result
 end

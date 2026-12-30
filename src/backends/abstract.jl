@@ -1114,7 +1114,8 @@ function forward(bn::BatchNorm, x::AbstractTensor)
 end
 
 """
-    compile(model; backend=JuliaBackend(), optimize=:default, precision=:float32)
+    compile(model; backend=JuliaBackend(), optimize=:default, precision=:float32,
+            verify=true, verify_strict=false)
 
 Compile a model for deployment.
 
@@ -1123,6 +1124,10 @@ Compile a model for deployment.
 - `backend`: Target backend
 - `optimize`: Optimization level
 - `precision`: Numerical precision
+- `verify`: Verify the model before compiling. A failed verification warns
+  and compilation proceeds, unless `verify_strict` is set.
+- `verify_strict`: Fail closed: throw `ArgumentError` instead of compiling
+  when verification does not pass. Implies verification runs.
 
 # Returns
 Compiled model ready for inference.
@@ -1132,15 +1137,24 @@ function compile(
     backend::AbstractBackend = JuliaBackend(),
     optimize::Symbol = :default,
     precision::Symbol = :float32,
-    verify::Bool = true
+    verify::Bool = true,
+    verify_strict::Bool = false
 )
     target = CompilationTarget(backend, optimize, precision)
 
-    # Verify model before compilation
-    if verify
+    # Verify model before compilation. Default behaviour is warn-and-proceed
+    # for compatibility; `verify_strict=true` is the fail-closed mode.
+    if verify || verify_strict
         result = verify_model(model)
         if !result.passed
-            @warn "Model verification failed - proceed with caution"
+            verdict = verification_status(result)
+            if verify_strict
+                throw(ArgumentError(
+                    "Model verification did not pass (verdict: $verdict); " *
+                    "refusing to compile with verify_strict=true"))
+            end
+            @warn "Model verification did not pass (verdict: $verdict) - " *
+                  "proceeding because verify_strict=false"
         end
     end
 
