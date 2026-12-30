@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 == [Unreleased]
 
+=== Fixed
+- `verify(model; properties=[])` no longer reports a vacuous pass. Checking no properties now returns `passed == false` with a warning and verdict `:unknown`.
+- Verification verdicts distinguish proof from empirical checking: `VerificationResult.outcomes` records `:proven` / `:disproven` / `:empirical_pass` / `:empirical_fail` / `:unknown` per property, and the new exported `verification_status(result)` aggregates them (`:proven`, `:empirical_pass`, `:disproven`, or `:unknown`). Telemetry payloads carry the verdict as `status`.
+- `compile(...; verify_strict=true)` fails closed with `ArgumentError` when verification does not pass. The default remains warn-and-proceed for compatibility, and the warning now names the verdict.
+
 == [1.1.0] - unreleased
 
 === Fixed

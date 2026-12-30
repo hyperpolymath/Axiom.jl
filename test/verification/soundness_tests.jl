@@ -52,4 +52,53 @@ using JSON
             cert.created_at, cert.axiom_version, cert.verifier_id, "deadbeef")
         @test !verify_certificate(forged)
     end
+    @testset "Empty properties never pass; verdicts are three-valued" begin
+        # Checking nothing is not a pass: `all` over an empty list is
+        # vacuously true, and that must not reach `passed`.
+        empty_res = verify(model; properties = Axiom.Property[])
+        @test !empty_res.passed
+        @test verification_status(empty_res) === :unknown
+        @test any(w -> occursin("nothing was verified", w), empty_res.warnings)
+
+        # Unknown without data never aggregates to a pass.
+        unknown_res = verify(model; properties = [NoNaN()])
+        @test !unknown_res.passed
+        @test verification_status(unknown_res) === :unknown
+        @test last.(unknown_res.outcomes) == [:unknown]
+
+        # A static proof and an empirical pass are different verdicts.
+        proven_res = verify(model; properties = [ValidProbabilities()])
+        @test proven_res.passed
+        @test verification_status(proven_res) === :proven
+
+        x = Tensor(randn(Float32, 4, 10))
+        empirical_res = verify(model; properties = [NoNaN()], data = [(x, nothing)])
+        @test empirical_res.passed
+        @test verification_status(empirical_res) === :empirical_pass
+
+        # Mixed proof + empirical is only as strong as the empirical part.
+        mixed_res = verify(model;
+            properties = [ValidProbabilities(), NoNaN()], data = [(x, nothing)])
+        @test mixed_res.passed
+        @test verification_status(mixed_res) === :empirical_pass
+        @test last.(mixed_res.outcomes) == [:proven, :empirical_pass]
+
+        # Telemetry carries the verdict, not just the Bool.
+        payload = verification_result_telemetry(empty_res)
+        @test payload["status"] == "unknown"
+        @test payload["passed"] == false
+    end
+
+    @testset "compile verify_strict fails closed" begin
+        bad_layer = Dense(10, 3)
+        bad_layer.weight .= NaN32
+        bad_model = Sequential(bad_layer, Softmax())
+
+        # Default stays warn-and-proceed for compatibility...
+        @test compile(bad_model) !== nothing
+        # ...while strict mode refuses to compile an unverified model.
+        @test_throws ArgumentError compile(bad_model; verify_strict = true)
+        # A model that verifies still compiles in strict mode.
+        @test compile(model; verify_strict = true) !== nothing
+    end
 end

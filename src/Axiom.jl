@@ -209,7 +209,7 @@ export ValidProbabilities, FiniteOutput, NoNaN, NoInf, check
 export EnsureViolation, valid_probabilities
 export ProofCertificate, serialize_proof, deserialize_proof
 export export_proof_certificate, import_proof_certificate, verify_proof_certificate
-export VerificationResult, generate_certificate, save_certificate, load_certificate, verify_certificate
+export VerificationResult, verification_status, generate_certificate, save_certificate, load_certificate, verify_certificate
 export verification_result_telemetry, verification_telemetry_report, reset_verification_telemetry!
 
 # Hybrid post-quantum certificate signing (Ed448 + Dilithium5/ML-DSA-87)
