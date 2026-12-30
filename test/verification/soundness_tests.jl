@@ -83,6 +83,12 @@ using JSON
         @test verification_status(mixed_res) === :empirical_pass
         @test last.(mixed_res.outcomes) == [:proven, :empirical_pass]
 
+        # The five-field compatibility constructor still converts ordinary
+        # inferred containers, as the generated constructor did.
+        compat_res = VerificationResult(true, [NoNaN() => true], 0, Dict(), String[])
+        @test compat_res.passed
+        @test verification_status(compat_res) === :empirical_pass
+
         # Telemetry carries the verdict, not just the Bool.
         payload = verification_result_telemetry(empty_res)
         @test payload["status"] == "unknown"

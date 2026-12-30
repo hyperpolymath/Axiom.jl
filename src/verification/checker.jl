@@ -30,17 +30,28 @@ end
 # empirical, never as proven.
 function VerificationResult(
     passed::Bool,
-    properties_checked::Vector{Pair{Property, Bool}},
-    runtime_seconds::Float64,
-    counterexamples::Dict{Property, Any},
-    warnings::Vector{String},
+    properties_checked::AbstractVector,
+    runtime_seconds::Real,
+    counterexamples::AbstractDict,
+    warnings::AbstractVector,
 )
+    # Convert, as the generated constructor did before `outcomes` existed:
+    # ordinary inferred containers such as `[NoNaN() => true]` or `Dict()`
+    # do not match the invariant field types.
+    props = Pair{Property, Bool}[
+        Pair{Property, Bool}(prop, ok) for (prop, ok) in properties_checked
+    ]
     outcomes = Pair{Property, Symbol}[
-        prop => (ok ? :empirical_pass : :empirical_fail)
-        for (prop, ok) in properties_checked
+        prop => (ok ? :empirical_pass : :empirical_fail) for (prop, ok) in props
     ]
     VerificationResult(
-        passed, properties_checked, runtime_seconds, counterexamples, warnings, outcomes)
+        passed,
+        props,
+        Float64(runtime_seconds),
+        Dict{Property, Any}(counterexamples),
+        String[String(w) for w in warnings],
+        outcomes,
+    )
 end
 
 """
